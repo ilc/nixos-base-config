@@ -104,7 +104,6 @@
         Mod+Return { spawn "ghostty"; }
         Mod+T { spawn "sh" "-c" "~/.local/bin/waybar-toggle"; }
         Mod+D { spawn "rofi" "-show" "run"; }
-        Mod+Q { close-window; }
         Mod+Shift+Q { close-window; }
         Mod+Shift+Z { spawn "swaylock" "--color" "000000"; }
         Super+Alt+L { spawn "swaylock"; }
