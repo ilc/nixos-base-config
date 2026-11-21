@@ -75,6 +75,12 @@
         default-column-width { proportion 0.33333; }
     }
 
+    // Browsers open at half width; everything else at a third.
+    window-rule {
+        match app-id=r#"^(chromium|chromium-browser|google-chrome|firefox|brave-browser)$"#
+        default-column-width { proportion 0.5; }
+    }
+
     window-rule {
         match app-id=r#"^org\.wezfurlong\.wezterm$"#
         default-column-width {}
@@ -86,7 +92,8 @@
 
     // Startup
     spawn-at-startup "kanshi"
-    spawn-at-startup "waybar" "-c" "~/.config/waybar/config-niri"
+    // niri passes arguments as-is, so a "~" here would reach waybar unexpanded.
+    spawn-at-startup "waybar" "-c" "${config.xdg.configHome}/waybar/config-niri"
     spawn-at-startup "blueman-applet"
 
     // Preferences
