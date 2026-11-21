@@ -1,5 +1,6 @@
 {
     "layer": "top",
+    "start_hidden": true,
     "position": "bottom",
     "height": 30,
     "spacing": 4,

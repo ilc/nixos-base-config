@@ -23,40 +23,56 @@
         focus-follows-mouse max-scroll-amount="0%"
     }
 
-    // Layout
+    // Layout. OLED: black background, no gaps, thin dim borders (same colours
+    // as sway's), so little stays lit between windows.
     layout {
-        gaps 4
+        gaps 0
+        background-color "#000000"
 
         center-focused-column "never"
 
+        // Three terminals across a 4K-at-1.5 output (2560 px logical).
         preset-column-widths {
             proportion 0.33333
             proportion 0.5
             proportion 0.66667
+            proportion 1.0
         }
 
-        default-column-width { proportion 0.5; }
+        default-column-width { proportion 0.33333; }
 
         focus-ring {
             off
-            width 4
-            active-color "#7fc8ff"
-            inactive-color "#505050"
         }
 
         border {
-            width 4
-            active-color "#aa7744"
-            inactive-color "#505050"
+            width 2
+            active-color "#553322"
+            inactive-color "#111111"
+            urgent-color "#553311"
         }
 
         struts {}
     }
 
+    overview {
+        backdrop-color "#000000"
+    }
+
+    // A still cursor is a static bright spot on an OLED.
+    cursor {
+        hide-when-typing
+        hide-after-inactive-ms 3000
+    }
+
+    hotkey-overlay {
+        skip-at-startup
+    }
+
     // Window rules
     window-rule {
         match app-id="com.mitchellh.ghostty"
-        default-column-width { proportion 0.25; }
+        default-column-width { proportion 0.33333; }
     }
 
     window-rule {
@@ -71,6 +87,7 @@
     // Startup
     spawn-at-startup "kanshi"
     spawn-at-startup "waybar" "-c" "~/.config/waybar/config-niri"
+    spawn-at-startup "blueman-applet"
 
     // Preferences
     prefer-no-csd
@@ -82,7 +99,12 @@
     binds {
         Mod+Shift+Slash { show-hotkey-overlay; }
 
-        Mod+T { spawn "ghostty"; }
+        // Same keys as sway where they don't clash with niri's own.
+        Mod+Return { spawn "ghostty"; }
+        Mod+T { spawn "sh" "-c" "~/.local/bin/waybar-toggle"; }
+        Mod+Shift+Q { close-window; }
+        Mod+Shift+Z { spawn "swaylock" "--color" "000000"; }
+        Mod+Shift+S { screenshot; }
         Mod+D { spawn "rofi" "-show" "run"; }
         Super+Alt+L { spawn "swaylock"; }
 
