@@ -59,6 +59,13 @@
         backdrop-color "#000000"
     }
 
+    // No hot corner: the pointer in the top-left corner opened the overview.
+    gestures {
+        hot-corners {
+            off
+        }
+    }
+
     // A still cursor is a static bright spot on an OLED.
     cursor {
         hide-when-typing
