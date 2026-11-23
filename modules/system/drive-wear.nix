@@ -43,7 +43,7 @@ in
     systemd.services.drive-wear = {
       description = "Log drive wear and alert when writes are over budget";
       serviceConfig.Type = "oneshot";
-      path = [ pkgs.smartmontools pkgs.jq pkgs.coreutils ];
+      path = [ pkgs.smartmontools pkgs.jq pkgs.coreutils pkgs.gawk ];
       script = ''
         set -eu
         dev=$(readlink -f ${lib.escapeShellArg cfg.device})
