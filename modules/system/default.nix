@@ -16,6 +16,7 @@
     ./scratch-work.nix
     ./pki-distrust.nix
     ./nats.nix
+    ./drive-wear.nix
   ];
 
   # Core system settings

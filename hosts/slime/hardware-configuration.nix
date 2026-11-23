@@ -64,6 +64,14 @@
     SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", KERNEL=="4-2", ATTR{idVendor}=="05e3", ATTR{idProduct}=="0625", ATTR{removable}=="fixed", MODE="0660", GROUP="users"
   '';
 
+  # The drive must last to the end of 2028 within its rated endurance: WD_BLACK SN850X 8TB, rated 4,800 TBW; 231 TB written on 2026-11-23.
+  # The budget is what is left of the rating divided by the days to 2028-12-31.
+  services.drive-wear = {
+    enable = true;
+    device = "/dev/nvme0n1";
+    budgetTBPerDay = 5.9;
+  };
+
   fileSystems."/boot" = {
     device = "/dev/disk/by-uuid/2F99-6DE7";
     fsType = "vfat";

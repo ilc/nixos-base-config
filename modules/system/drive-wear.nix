@@ -1,0 +1,114 @@
+# Daily drive-wear log, with a prompt alert when the write rate is over budget.
+#
+# Once a day, root appends one JSON line to /var/lib/drive-wear/log.jsonl:
+# the drive's lifetime writes and wear from SMART, the writes since boot, and
+# the write bytes of any cgroups listed in `cgroups` (cumulative for each
+# cgroup's lifetime, so compare lines, not values). From the SMART lifetime
+# counter it works out the average over the last 7 days; above
+# `budgetTBPerDay` (once there are 3 days of lines) it raises a prompt alert (alerts/drive-wear, the same
+# mechanism as the backup alerts), and clears it once the average is back
+# under. The budget is the rate that keeps the drive within its rated
+# endurance until the date it has to last to.
+{ config, lib, pkgs, ... }:
+
+let
+  cfg = config.services.drive-wear;
+  logDir = "/var/lib/drive-wear";
+  alertDir = "/var/lib/backup-status/alerts";
+  cgroupsJson = pkgs.writeText "drive-wear-cgroups.json" (builtins.toJSON cfg.cgroups);
+in
+{
+  options.services.drive-wear = {
+    enable = lib.mkEnableOption "the daily drive-wear log and budget alert";
+    device = lib.mkOption {
+      type = lib.types.str;
+      example = "/dev/nvme0n1";
+      description = "The drive to read: a block device that smartctl and /sys/block both know.";
+    };
+    budgetTBPerDay = lib.mkOption {
+      type = lib.types.float;
+      description = "Alert when the 7-day average of lifetime writes exceeds this many TB (10^12 bytes) per day.";
+    };
+    cgroups = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = { builds = "/user.slice/user-1000.slice/user@1000.service/app.slice"; };
+      description = "Name to cgroup path (relative to /sys/fs/cgroup) whose write bytes on the drive are logged.";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    systemd.tmpfiles.rules = [ "d ${logDir} 0755 root root -" ];
+
+    systemd.services.drive-wear = {
+      description = "Log drive wear and alert when writes are over budget";
+      serviceConfig.Type = "oneshot";
+      path = [ pkgs.smartmontools pkgs.jq pkgs.coreutils ];
+      script = ''
+        set -eu
+        dev=$(readlink -f ${lib.escapeShellArg cfg.device})
+        blk=''${dev##*/}
+        majmin=$(cat /sys/block/$blk/dev)
+        now=$(date -u +%s)
+
+        # smartctl's exit status is a bitmask that is non-zero for logged
+        # past errors too; the JSON is what matters.
+        smart=$(smartctl -j -a "$dev" || true)
+
+        boot_written=$(( $(awk '{print $7}' /sys/block/$blk/stat) * 512 ))
+        uptime=$(cut -d. -f1 /proc/uptime)
+
+        groups='{}'
+        for name in $(jq -r 'keys[]' ${cgroupsJson}); do
+          path=$(jq -r --arg n "$name" '.[$n]' ${cgroupsJson})
+          w=$(awk -v d="$majmin" '$1 == d { for (i = 2; i <= NF; i++) if ($i ~ /^wbytes=/) { sub(/^wbytes=/, "", $i); print $i } }' \
+                "/sys/fs/cgroup/$path/io.stat" 2>/dev/null || true)
+          groups=$(jq -c --arg n "$name" --arg w "''${w:-}" '. + {($n): (if $w == "" then null else ($w | tonumber) end)}' <<<"$groups")
+        done
+
+        line=$(jq -nc --argjson now "$now" --argjson s "$smart" --argjson bw "$boot_written" \
+                 --argjson up "$uptime" --argjson g "$groups" '{
+          time: ($now | todate),
+          epoch: $now,
+          written_bytes: (($s.nvme_smart_health_information_log.data_units_written // null) | if . == null then null else . * 512000 end),
+          read_bytes: (($s.nvme_smart_health_information_log.data_units_read // null) | if . == null then null else . * 512000 end),
+          percentage_used: ($s.nvme_smart_health_information_log.percentage_used // null),
+          available_spare: ($s.nvme_smart_health_information_log.available_spare // null),
+          media_errors: ($s.nvme_smart_health_information_log.media_errors // null),
+          unsafe_shutdowns: ($s.nvme_smart_health_information_log.unsafe_shutdowns // null),
+          power_on_hours: ($s.power_on_time.hours // null),
+          critical_warning: ($s.nvme_smart_health_information_log.critical_warning // null),
+          since_boot_written_bytes: $bw,
+          uptime_seconds: $up,
+          cgroup_written_bytes: $g
+        }')
+        printf '%s\n' "$line" >> ${logDir}/log.jsonl
+
+        # 7-day average from the lifetime counter: the newest line against the
+        # oldest line no older than 8 days, once they are at least 3 days apart
+        # (one heavy day alone is not a trend).
+        avg=$(jq -rs --argjson budget ${toString cfg.budgetTBPerDay} '
+          map(select(.written_bytes != null)) as $l
+          | ($l | last) as $b
+          | ($l | map(select(.epoch >= $b.epoch - 8 * 86400)) | first) as $a
+          | if ($b.epoch - $a.epoch) < 3 * 86400 then empty
+            else (($b.written_bytes - $a.written_bytes) / 1e12 / (($b.epoch - $a.epoch) / 86400)) as $r
+            | "\($r * 100 | round / 100) \(if $r > $budget then "over" else "ok" end) \(($b.epoch - $a.epoch) / 86400 | round)"
+            end' ${logDir}/log.jsonl)
+        mkdir -p ${alertDir}
+        case "$avg" in
+          *" over "*)
+            set -- $avg
+            echo "drive-wear: writing $1 TB/day over the last $3 days, budget ${toString cfg.budgetTBPerDay}" > ${alertDir}/drive-wear.tmp
+            mv ${alertDir}/drive-wear.tmp ${alertDir}/drive-wear ;;
+          *" ok "*) rm -f ${alertDir}/drive-wear ;;
+        esac
+      '';
+    };
+
+    systemd.timers.drive-wear = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = { OnCalendar = "daily"; Persistent = true; OnBootSec = "10min"; };
+    };
+  };
+}

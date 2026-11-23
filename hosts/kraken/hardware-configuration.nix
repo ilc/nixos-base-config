@@ -74,6 +74,14 @@
     "f /scratch/.nobackup 0644 root root -"
   ];
 
+  # The drive must last to the end of 2028 within its rated endurance: SK hynix PC801 2TB (OEM, no published rating; assumed 1,200 TBW like its retail twin, the Platinum P41 2TB); 38.9 TB written on 2026-11-23.
+  # The budget is what is left of the rating divided by the days to 2028-12-31.
+  services.drive-wear = {
+    enable = true;
+    device = "/dev/nvme0n1";
+    budgetTBPerDay = 1.5;
+  };
+
   fileSystems."/boot" = {
     device = "/dev/disk/by-uuid/A0FE-8DDC";
     fsType = "vfat";
