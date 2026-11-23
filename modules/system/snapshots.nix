@@ -25,7 +25,7 @@ in
     fileSystems.${top} = {
       device = config.fileSystems."/".device;
       fsType = "btrfs";
-      options = [ "subvolid=5" "noatime" "nofail" ];
+      options = [ "subvolid=5" "noatime" "nofail" "user_subvol_rm_allowed" ];
     };
 
     services.btrbk.instances.btrbk = {

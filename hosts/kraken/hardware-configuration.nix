@@ -41,24 +41,26 @@
   fileSystems."/" = {
     device = "/dev/mapper/cryptroot";
     fsType = "btrfs";
-    options = [ "subvol=@" "noatime" ];
+    options = [ "subvol=@" "noatime" "user_subvol_rm_allowed" ];
   };
 
   fileSystems."/home" = {
     device = "/dev/mapper/cryptroot";
     fsType = "btrfs";
-    options = [ "subvol=@home" "noatime" ];
+    options = [ "subvol=@home" "noatime" "user_subvol_rm_allowed" ];
   };
 
   # Throwaway build trees: a separate subvolume so they stay out of @home's
   # snapshots and backups.
   #
   # user_subvol_rm_allowed lets ira delete a build-tree subvolume without root
-  # (instant, instead of rm -rf). btrfs applies it to the whole filesystem, not
-  # this mount: an unprivileged delete still needs write access to the
-  # subvolume's parent directory, and every system subvolume and snapshot sits
-  # under a root-owned one, so in practice only subvolumes under
-  # /scratch/<user>-owned directories are deletable this way.
+  # (instant, instead of rm -rf). It is a filesystem-wide flag, set by whichever
+  # mount of this filesystem comes first, so every btrfs mount here carries it
+  # (/ and /home too); on /scratch alone it was silently ignored. An
+  # unprivileged delete still needs write access to the subvolume's parent
+  # directory, and every system subvolume and snapshot sits under a root-owned
+  # one, so in practice only subvolumes under /scratch/<user>-owned directories
+  # are deletable this way (checked subvolume by subvolume, 2026-11-23).
   fileSystems."/scratch" = {
     device = "/dev/mapper/cryptroot";
     fsType = "btrfs";
