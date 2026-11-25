@@ -9,6 +9,16 @@
 # mechanism as the backup alerts), and clears it once the average is back
 # under. The budget is the rate that keeps the drive within its rated
 # endurance until the date it has to last to.
+#
+# A second alert, alerts/drive-errors, watches health rather than wear, since
+# in field studies uncorrectable errors and bad blocks predicted failure
+# better than wear did, and a drive that starts erroring tends to keep on
+# (Schroeder et al., FAST '16). It is raised the day, against the previous
+# line, that media errors or error-log entries rise, the available spare
+# falls or reaches its threshold, the wear percentage jumps by more than one
+# point, or a critical warning is set. It stays raised until a person has
+# looked and removes it (sudo rm /var/lib/backup-status/alerts/drive-errors),
+# because a drive that errored once is news even if the count stops rising.
 { config, lib, pkgs, ... }:
 
 let
@@ -74,7 +84,9 @@ in
           read_bytes: (($s.nvme_smart_health_information_log.data_units_read // null) | if . == null then null else . * 512000 end),
           percentage_used: ($s.nvme_smart_health_information_log.percentage_used // null),
           available_spare: ($s.nvme_smart_health_information_log.available_spare // null),
+          available_spare_threshold: ($s.nvme_smart_health_information_log.available_spare_threshold // null),
           media_errors: ($s.nvme_smart_health_information_log.media_errors // null),
+          error_log_entries: ($s.nvme_smart_health_information_log.num_err_log_entries // null),
           unsafe_shutdowns: ($s.nvme_smart_health_information_log.unsafe_shutdowns // null),
           power_on_hours: ($s.power_on_time.hours // null),
           critical_warning: ($s.nvme_smart_health_information_log.critical_warning // null),
@@ -103,6 +115,29 @@ in
             mv ${alertDir}/drive-wear.tmp ${alertDir}/drive-wear ;;
           *" ok "*) rm -f ${alertDir}/drive-wear ;;
         esac
+
+        # Health: this line against the previous one. Raised, never cleared here.
+        why=$(jq -rs '
+          (.[-1]) as $b | (if length > 1 then .[-2] else null end) as $a
+          | [ (if ($b.critical_warning // 0) != 0 then "critical warning \($b.critical_warning)" else empty end),
+              (if $b.available_spare != null and $b.available_spare_threshold != null
+                  and $b.available_spare <= $b.available_spare_threshold
+               then "spare \($b.available_spare)% at or below its \($b.available_spare_threshold)% threshold" else empty end),
+              (if $a == null then empty else
+                 (if ($b.media_errors // 0) > ($a.media_errors // 0)
+                  then "media errors \($a.media_errors) -> \($b.media_errors)" else empty end),
+                 (if ($b.error_log_entries // 0) > ($a.error_log_entries // 0) and $a.error_log_entries != null
+                  then "error-log entries \($a.error_log_entries) -> \($b.error_log_entries)" else empty end),
+                 (if $b.available_spare != null and $a.available_spare != null and $b.available_spare < $a.available_spare
+                  then "spare \($a.available_spare)% -> \($b.available_spare)%" else empty end),
+                 (if $b.percentage_used != null and $a.percentage_used != null and ($b.percentage_used - $a.percentage_used) > 1
+                  then "wear \($a.percentage_used)% -> \($b.percentage_used)%" else empty end)
+               end) ]
+          | join("; ")' ${logDir}/log.jsonl)
+        if [ -n "$why" ]; then
+          echo "drive-errors: $why (check smartctl -a; remove this alert once looked at)" > ${alertDir}/drive-errors.tmp
+          mv ${alertDir}/drive-errors.tmp ${alertDir}/drive-errors
+        fi
       '';
     };
 
