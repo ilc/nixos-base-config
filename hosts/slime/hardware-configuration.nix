@@ -70,10 +70,18 @@
 
   # The drive must last to the end of 2028 within its rated endurance: WD_BLACK SN850X 8TB, rated 4,800 TBW; 231 TB written on 2026-11-23.
   # The budget is what is left of the rating divided by the days to 2028-12-31.
+  #
+  # The scratch drive is a consumable (BIWIN NV7400 2TB, rated 2,000 TBW, new on
+  # 2026-12-09). Its budget spends that rating over two years; above it, expect
+  # to replace the drive sooner, which is fine for scratch.
   services.drive-wear = {
     enable = true;
-    device = "/dev/nvme0n1";
+    device = "/dev/disk/by-id/nvme-WD_BLACK_SN850X_8000GB_25287Z800857";
     budgetTBPerDay = 5.9;
+    extraDrives.scratch = {
+      device = "/dev/disk/by-id/nvme-BIWIN_NV7400_2TB_2543109204080";
+      budgetTBPerDay = 2.7;
+    };
   };
 
   fileSystems."/boot" = {
