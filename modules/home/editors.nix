@@ -32,8 +32,10 @@
     zed-editor
 
     # JetBrains (daily/weekly use)
-    jetbrains.pycharm
-    jetbrains.clion
+    pycharm
+    # CLion dropped 2026-12-09: nixpkgs marks 2026.2.4.1 insecure (CVE-2026-111497,
+    # CVE-2026-114938) and can't package the fixed 2026.3, which needs the removed
+    # libsoup_2_4 and webkitgtk_4_0 (nixpkgs#590447). Restore when that's resolved.
 
     # LSP servers and tools
     pyright
