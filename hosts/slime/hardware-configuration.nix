@@ -27,21 +27,25 @@
     options = [ "subvol=@home" "user_subvol_rm_allowed" ];
   };
 
-  # Throwaway build trees: a separate subvolume so they stay out of @home's
-  # snapshots and backups.
+  # Throwaway build trees, on their own NVMe (a 2 TB consumable, label
+  # "scratch") so build writes wear it instead of the system drive. Outside
+  # every snapshot and backup.
   #
   # user_subvol_rm_allowed lets ira delete a build-tree subvolume without root
-  # (instant, instead of rm -rf). It is a filesystem-wide flag, set by whichever
-  # mount of this filesystem comes first, so every btrfs mount here carries it
-  # (/ and /home too); on /scratch alone it was silently ignored. An
-  # unprivileged delete still needs write access to the subvolume's parent
-  # directory, and every system subvolume and snapshot sits under a root-owned
-  # one, so in practice only subvolumes under /scratch/<user>-owned directories
-  # are deletable this way (checked subvolume by subvolume, 2026-11-23).
+  # (instant, instead of rm -rf). It is a per-filesystem flag set by the first
+  # mount, and this drive is its own filesystem, so it goes here as well as on
+  # the system drive's mounts. An unprivileged delete still needs write access
+  # to the subvolume's parent directory, so in practice only subvolumes under
+  # /scratch/<user>-owned directories are deletable this way.
+  #
+  # nofail keeps a dead scratch drive from stopping the boot. The empty /scratch
+  # directory underneath, on the system drive, is immutable (chattr +i), so if
+  # the drive is missing nothing can quietly write build trees to the system
+  # drive in its place: creating anything under /scratch fails loudly instead.
   fileSystems."/scratch" = {
-    device = "/dev/disk/by-uuid/89a5471f-348b-4d46-a90e-97c6508cd4ff";
+    device = "/dev/disk/by-uuid/ebc42fda-33d0-4317-86dc-b72f815f70d0";
     fsType = "btrfs";
-    options = [ "subvol=@scratch" "noatime" "nofail" "user_subvol_rm_allowed" ];
+    options = [ "subvol=@scratch" "noatime" "nofail" "user_subvol_rm_allowed" "discard=async" ];
   };
 
   systemd.tmpfiles.rules = [
