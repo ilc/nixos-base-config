@@ -17,7 +17,11 @@
             natural-scroll
         }
 
-        mouse {}
+        // Flat: pointer travel follows hand travel at any speed, no
+        // libinput adaptive acceleration curve.
+        mouse {
+            accel-profile "flat"
+        }
 
         warp-mouse-to-focus mode="center-xy-always"
         focus-follows-mouse max-scroll-amount="0%"
