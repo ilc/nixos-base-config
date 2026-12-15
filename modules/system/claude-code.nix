@@ -1,10 +1,11 @@
 # Claude Code — organization-managed policy (box-wide, all users).
 #
-# This managed-settings.json carries five things: the cross-session peer-tool
+# This managed-settings.json carries six things: the cross-session peer-tool
 # deny (below), the telemetry env, the channel-notifications opt-in, the
-# transcript retention period and the commit/PR attribution switch-off (all at
-# the builder near the bottom). All are declarative + root-owned so they cannot
-# be weakened by a dotfile, and ride to every host in this flake.
+# transcript retention period, the agent-view switch-off and the commit/PR
+# attribution switch-off (all at the builder near the bottom). All are
+# declarative + root-owned so they cannot be weakened by a dotfile, and ride
+# to every host in this flake.
 #
 # Denies the cross-session peer tools ListAgents and SendMessage. As of
 # CC >= 2.1.224 any session can enumerate and inject text into another
@@ -80,6 +81,15 @@
     # ~/.claude/projects first, then lower. The same age also governs CC's
     # other sweeps (file-history, plans, paste-cache, tool-results).
     cleanupPeriodDays = 3650;
+
+    # No background sessions or agent view. From 2.1.337 a single ← on an empty
+    # prompt moves the session into an on-demand supervisor ("claude daemon")
+    # that holds sessions under one per-user control socket. Too easy to hit
+    # by accident, and a supervisor gathering sessions together is the same
+    # class of liability as the peer-tool deny above. This also turns off
+    # `claude agents`, `--bg` and `/background`. Managed, so a dotfile can't
+    # turn it back on.
+    disableAgentView = true;
 
     # No attribution in commits or PRs: no Co-Authored-By trailer, no
     # "Generated with" line, and no Claude-Session trailer, which would publish
