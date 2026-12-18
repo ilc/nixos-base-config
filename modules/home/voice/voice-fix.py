@@ -100,6 +100,26 @@ try:
     RANGE = re.compile(r"(\b" + CUES + r"\s+#?\d+(?:\s*,\s*#?\d+)*\s+(?:through|to|and|or)\s+)" + NUMS + r"\b", re.IGNORECASE)
     for _ in range(3):
         text = RANGE.sub(lambda m: m.group(1) + spoken_digits(m.group(3)), text)
+    # decades: "nineteen eighties" -> 1980s, "twenty twenties" -> 2020s
+    DECADES = {"twenties": 2, "thirties": 3, "forties": 4, "fifties": 5, "sixties": 6, "seventies": 7, "eighties": 8, "nineties": 9}
+    text = re.sub(r"\b(" + PAIR + r")\s+(twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties)\b",
+                  lambda m: "%d%d0s" % (n99(m.group(1)), DECADES[m.group(2).lower()]), text, flags=re.IGNORECASE)
+    # 5. Ira writes numbers as digits: any spelled-out number left over becomes digits. "fifty two hundred" -> 5200,
+    #    "one hundred and five" -> 105, "three thousand" -> 3000, "twenty-five" -> 25, "twelve" -> 12. The single
+    #    words one..nine stay as words ("one of those", "no one", "two of us").
+    # millions and up keep the scale word, as Ira writes them: "one hundred million" -> 100 million, "five billion"
+    # -> 5 billion (one..nine are fine here: no idioms before million/billion/trillion)
+    SCALE = r"(million|billion|trillion)"
+    text = re.sub(r"\b(" + NUM99 + r")\s+hundred(?:\s+(?:and\s+)?(" + NUM99 + r"))?\s+" + SCALE + r"\b",
+                  lambda m: "%d %s" % (n99(m.group(1)) * 100 + (n99(m.group(2)) if m.group(2) else 0), m.group(3)), text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(" + NUM99 + r")\s+" + SCALE + r"\b", lambda m: "%d %s" % (n99(m.group(1)), m.group(2)), text, flags=re.IGNORECASE)
+    # "three hundred thousand" -> 300000, like "three thousand" -> 3000
+    text = re.sub(r"\b(" + NUM99 + r")\s+hundred\s+thousand\b", lambda m: str(n99(m.group(1)) * 100000), text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(" + NUM99 + r")\s+thousand(?:\s+(?:and\s+)?(" + NUM99 + r"))?\b",
+                  lambda m: str(n99(m.group(1)) * 1000 + (n99(m.group(2)) if m.group(2) else 0)), text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(" + NUM99 + r")\s+hundred(?:\s+(?:and\s+)?(" + NUM99 + r"))?\b",
+                  lambda m: str(n99(m.group(1)) * 100 + (n99(m.group(2)) if m.group(2) else 0)), text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(" + PAIR + r")\b", lambda m: str(n99(m.group(1))), text, flags=re.IGNORECASE)
     for l in lines("replace.tsv"):
         if "\t" not in l: continue
         parts = l.split("\t")
