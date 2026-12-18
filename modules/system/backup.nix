@@ -81,6 +81,8 @@ let
     "/home/ira/.cargo/git"
     "/home/ira/.local/share/Trash"
     "**/.local/share/containers"
+    # Speech models for voice.nix: multi-GB and re-downloadable.
+    "/home/ira/.local/share/whisper-models"
     "**/node_modules"
     "**/__pycache__"
     "**/target"
