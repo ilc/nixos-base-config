@@ -21,7 +21,9 @@ if [ "${1:-}" = cancel ]; then   # Mod+Shift+K: stop, close the captions, discar
   sleep 0.2; rm -f "$R/rec.wav" "$R/snap.wav"; echo "dictate: cancelled, nothing typed" > "$R/last.txt"; exit 0
 fi
 if [ -f "$R/pid" ] && kill -0 "$(cat "$R/pid")" 2>/dev/null; then
-  kill -INT "$(cat "$R/pid")"; rm -f "$R/pid"
+  # keep recording a moment after the press: Bluetooth delivers audio ~0.2 s late and the press often lands on the
+  # last syllable; without this the final word can be cut off
+  P=$(cat "$R/pid"); rm -f "$R/pid"; sleep "${DICTATE_TAIL:-0.4}"; kill -INT "$P"
   exec 9>&-   # release the toggle lock now: anything started below (wl-copy serves the clipboard for a long time) must not hold it
   sleep 0.2
   W=$(capwin); [ -n "$W" ] && niri msg action close-window --id "$W"
@@ -31,19 +33,41 @@ if [ -f "$R/pid" ] && kill -0 "$(cat "$R/pid")" 2>/dev/null; then
     echo "dictate: the mic gave silence (peak $PEAK) from ${DICTATE_SOURCE:-the default source}; nothing typed" | tee "$R/last.txt" >&2
     rm -f "$R/rec.wav" "$R/snap.wav"; exit 1
   fi
-  # DICTATE_ENGINE=parakeet (default): parakeet-server (127.0.0.1:8179, GPU); falls back to whisper-server.
-  OUT=""
-  if [ "${DICTATE_ENGINE:-parakeet}" = parakeet ]; then
-    OUT=$(curl -sf --max-time 60 --data-binary @"$R/rec.wav" http://127.0.0.1:8179/inference) || OUT=""
+  # DICTATE_ENGINE=cohere (default): Cohere Transcribe 2 (2B, clean style) on cohere-server (127.0.0.1:8180, GPU,
+  # model kept loaded, ~0.2 s); else one transcribe-cli run (~1 s); then parakeet-server (:8179), then whisper-server.
+  # DICTATE_ENGINE=parakeet skips Cohere; DICTATE_ENGINE=whisper goes straight to whisper-server.
+  OUT=""; USED=""
+  if [ "${DICTATE_ENGINE:-cohere}" = cohere ]; then
+    CM=${COHERE_MODEL:?the voice module sets COHERE_MODEL}
+    # cohere-server (127.0.0.1:8180, model kept loaded, ~0.2 s) first; else one transcribe.cpp run (~1 s)
+    # cut the idle stretches first (voice-trim): the model never sees the silence it would guess words into
+    if ! voice-trim "$R/rec.wav" "$R/trim.wav" 2>>"$R/trim.log"; then
+      echo "dictate: only silence after trimming; nothing typed" | tee "$R/last.txt" >&2
+      rm -f "$R/rec.wav" "$R/snap.wav" "$R/trim.wav"; exit 0
+    fi
+    if OUT=$(curl -sf --max-time 30 --data-binary @"$R/trim.wav" http://127.0.0.1:8180/inference) && [ -n "${OUT// }" ]; then
+      USED=cohere
+    elif transcribe-cli --backend vulkan -q --timestamps none -m "$CM" -l en --style clean -o "$R/cohere.txt" "$R/trim.wav" >/dev/null 2>"$R/cohere.log"; then
+      OUT=$(tr '\n' ' ' < "$R/cohere.txt"); rm -f "$R/cohere.txt"; USED=cohere-cli
+    else OUT=""; fi
   fi
+  if [ -z "$OUT" ] && [ "${DICTATE_ENGINE:-cohere}" != whisper ]; then
+    OUT=$(curl -sf --max-time 60 --data-binary @"$R/rec.wav" http://127.0.0.1:8179/inference) && USED=parakeet || OUT=""
+  fi
+  [ -n "$OUT" ] || USED=whisper
   if [ -z "$OUT" ] && ! OUT=$(curl -sf --max-time 60 -F file=@"$R/rec.wav" -F response_format=text -F temperature=0 -F language=en -F prompt="$(voice-fix --prompt)" "$URL"); then
     echo "dictate: whisper-server is not answering on $URL (systemctl --user status whisper-server); nothing typed" | tee "$R/last.txt" >&2
     rm -f "$R/rec.wav" "$R/snap.wav"; exit 1
   fi
-  printf '%s %s: %s\n' "$(date +%T)" "${DICTATE_ENGINE:-parakeet}" "$(printf '%s' "$OUT" | tr '\n' ' ')" >> "$R/raw.log"   # before fixes
+  printf '%s %s: %s\n' "$(date +%T)" "$USED" "$(printf '%s' "$OUT" | tr '\n' ' ')" >> "$R/raw.log"   # before fixes
   T=$(printf '%s' "$OUT" | tr '\n' ' ' | voice-fix | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
   [ -n "$T" ] || T=$(printf '%s' "$OUT" | tr '\n' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')   # fix step returned nothing: type the raw text
-  rm -f "$R/rec.wav" "$R/snap.wav"
+  # Retention (Ira 12-17): no audio is ever kept; $R is in /run (gone at logout or reboot) and its logs keep only
+  # the last 10 lines: enough to catch a mishearing and fix the dictionary, no more
+  for f in raw.log trim.log cap-trim.log cap-empty.log; do
+    [ -f "$R/$f" ] && tail -n 10 "$R/$f" > "$R/$f.new" && mv "$R/$f.new" "$R/$f"
+  done
+  rm -f "$R/rec.wav" "$R/snap.wav" "$R/trim.wav"
   case "$T" in ""|"[BLANK_AUDIO]") exit 0 ;; esac
   printf '%s' "$T" > "$R/last.txt"
   sleep 0.15
