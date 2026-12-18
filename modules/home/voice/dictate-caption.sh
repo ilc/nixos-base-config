@@ -1,0 +1,33 @@
+# dictate-caption: runs in dictate's floating window. Every ~1 s the audio recorded so far is re-transcribed on the
+# local whisper-server and shown. Display only: dictate types the final text.
+set -u
+R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dictate
+snap(){ python3 -I - "$R/rec.wav" "$R/snap.wav" <<'PY'
+import sys,struct
+d=open(sys.argv[1],'rb').read()[44:]; d=d[:len(d)//2*2]
+h=b'RIFF'+struct.pack('<I',36+len(d))+b'WAVEfmt '+struct.pack('<IHHIIHH',16,1,1,16000,32000,2,16)+b'data'+struct.pack('<I',len(d))
+open(sys.argv[2],'wb').write(h+d)
+PY
+}
+printf '\033[?25l'
+PROMPT=$(voice-fix --prompt)
+# A Bluetooth headset sends exact digital zeros until its mic link is up; real audio is never all zeros.
+# Show amber "waiting" until the first non-zero sample arrives, polling fast so the switch is immediate.
+live(){ python3 -I -c 'import sys;d=open(sys.argv[1],"rb").read()[44:];sys.exit(0 if any(d) else 1)' "$R/rec.wav" 2>/dev/null; }
+while [ -f "$R/pid" ] && ! live; do
+  printf '\033[H\033[2J\033[1;33m◌ waiting for the mic…\033[0m  (Bluetooth link starting; wait for blue)\n'
+  sleep 0.1
+done
+[ -f "$R/pid" ] && printf '\033[H\033[2J\033[1;34m● listening — speak\033[0m\n'
+while [ -f "$R/pid" ]; do
+  if [ -s "$R/rec.wav" ] && snap 2>/dev/null; then
+    if { [ "${DICTATE_ENGINE:-parakeet}" = parakeet ] && OUT=$(curl -sf --max-time 5 --data-binary @"$R/snap.wav" http://127.0.0.1:8179/inference); } ||
+       OUT=$(curl -sf --max-time 5 -F file=@"$R/snap.wav" -F response_format=text -F temperature=0 -F language=en -F prompt="$PROMPT" http://127.0.0.1:8178/inference); then
+      T=$(printf '%s' "$OUT" | tr '\n' ' ' | voice-fix)
+    else
+      T="(whisper-server is not answering: systemctl --user status whisper-server)"
+    fi
+    printf '\033[H\033[2J\033[1;34m● listening\033[0m  Mod+K = type it (you press Enter)   Mod+Shift+K = cancel\n\n%s\n' "$T" | fold -s -w "$(tput cols)"
+  fi
+  sleep 0.5
+done

@@ -18,6 +18,7 @@
     ./packages.nix
     ./pi.nix
     ./cache-capture.nix
+    ./voice.nix
   ];
 
   # Core home-manager settings

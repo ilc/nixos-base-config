@@ -1,0 +1,78 @@
+# dictate: push-to-talk with live captions (Mod+K in niri). First press: remember the focused window, record from the
+# mic, open a small floating caption window. Second press: stop, close the captions, refocus, transcribe on the local
+# whisper-server and TYPE the text into the original window. No Enter is pressed: read it, fix it, send it yourself.
+# `dictate cancel` (Mod+Shift+K) stops and discards without typing.
+# DICTATE_SOURCE=<pipewire node name or id> picks the mic (default: PipeWire's default source). Silence is not typed.
+set -u
+R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dictate; mkdir -p "$R"; chmod 700 "$R"
+APP=dev.ira.dictate
+URL=http://127.0.0.1:8178/inference
+# One toggle at a time, and none within 0.7 s of the last: a held key or a double press must never fan out.
+exec 9>"$R/lock"; flock -n 9 || exit 0
+NOW=$(date +%s%N); LAST=$(cat "$R/last-toggle" 2>/dev/null || echo 0)
+[ "${1:-}" = cancel ] || [ $(( (NOW - LAST) / 1000000 )) -ge 700 ] || exit 0
+echo "$NOW" > "$R/last-toggle"
+capwin(){ niri msg -j windows 2>/dev/null | jq -r --arg a "$APP" '.[] | select(.app_id==$a) | .id' | head -1; }
+if [ "${1:-}" = cancel ]; then   # Mod+Shift+K: stop, close the captions, discard, type nothing
+  exec 9>&-
+  [ -f "$R/pid" ] && kill -INT "$(cat "$R/pid")" 2>/dev/null; rm -f "$R/pid"
+  W=$(capwin); [ -n "$W" ] && niri msg action close-window --id "$W"
+  [ -s "$R/focus" ] && niri msg action focus-window --id "$(cat "$R/focus")"
+  sleep 0.2; rm -f "$R/rec.wav" "$R/snap.wav"; echo "dictate: cancelled, nothing typed" > "$R/last.txt"; exit 0
+fi
+if [ -f "$R/pid" ] && kill -0 "$(cat "$R/pid")" 2>/dev/null; then
+  kill -INT "$(cat "$R/pid")"; rm -f "$R/pid"
+  exec 9>&-   # release the toggle lock now: anything started below (wl-copy serves the clipboard for a long time) must not hold it
+  sleep 0.2
+  W=$(capwin); [ -n "$W" ] && niri msg action close-window --id "$W"
+  [ -s "$R/focus" ] && niri msg action focus-window --id "$(cat "$R/focus")"
+  PEAK=$(python3 -I -c 'import sys,struct;d=open(sys.argv[1],"rb").read()[44:];n=len(d)//2;print(max((abs(x) for x in struct.unpack("<%dh"%n,d[:n*2])),default=0))' "$R/rec.wav" 2>/dev/null || echo 0)
+  if [ "${PEAK:-0}" -lt 300 ]; then
+    echo "dictate: the mic gave silence (peak $PEAK) from ${DICTATE_SOURCE:-the default source}; nothing typed" | tee "$R/last.txt" >&2
+    rm -f "$R/rec.wav" "$R/snap.wav"; exit 1
+  fi
+  # DICTATE_ENGINE=parakeet (default): parakeet-server (127.0.0.1:8179, GPU); falls back to whisper-server.
+  OUT=""
+  if [ "${DICTATE_ENGINE:-parakeet}" = parakeet ]; then
+    OUT=$(curl -sf --max-time 60 --data-binary @"$R/rec.wav" http://127.0.0.1:8179/inference) || OUT=""
+  fi
+  if [ -z "$OUT" ] && ! OUT=$(curl -sf --max-time 60 -F file=@"$R/rec.wav" -F response_format=text -F temperature=0 -F language=en -F prompt="$(voice-fix --prompt)" "$URL"); then
+    echo "dictate: whisper-server is not answering on $URL (systemctl --user status whisper-server); nothing typed" | tee "$R/last.txt" >&2
+    rm -f "$R/rec.wav" "$R/snap.wav"; exit 1
+  fi
+  printf '%s %s: %s\n' "$(date +%T)" "${DICTATE_ENGINE:-parakeet}" "$(printf '%s' "$OUT" | tr '\n' ' ')" >> "$R/raw.log"   # before fixes
+  T=$(printf '%s' "$OUT" | tr '\n' ' ' | voice-fix | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  [ -n "$T" ] || T=$(printf '%s' "$OUT" | tr '\n' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')   # fix step returned nothing: type the raw text
+  rm -f "$R/rec.wav" "$R/snap.wav"
+  case "$T" in ""|"[BLANK_AUDIO]") exit 0 ;; esac
+  printf '%s' "$T" > "$R/last.txt"
+  sleep 0.15
+  # If the window focused at the first press has since closed, focus-window above failed and this types into
+  # whatever has focus now. Accepted: the text is also in $R/last.txt.
+  # DICTATE_OUTPUT=paste (opt-in; failed on niri 26.04 12-16, the paste keystroke never landed): put the text on the clipboard, send ONE paste keystroke (all at once, so an early
+  # Enter can't split it), then restore the previous clipboard with its type. DICTATE_OUTPUT=type (default): wtype.
+  if [ "${DICTATE_OUTPUT:-type}" = paste ] && command -v wl-copy >/dev/null; then
+    APPID=$(niri msg -j focused-window 2>/dev/null | jq -r '.app_id // ""')
+    SAVED=""; TYPE=$(wl-paste --list-types 2>/dev/null | head -1)
+    if [ -n "$TYPE" ]; then SAVED="$R/clip.saved"; wl-paste --no-newline --type "$TYPE" > "$SAVED" 2>/dev/null || SAVED=""; fi
+    printf '%s' "$T" | wl-copy --type text/plain
+    sleep 0.05
+    case "$APPID" in
+      *ghostty*|*foot*|*kitty*|*wezterm*|*Alacritty*|*alacritty*|*konsole*) wtype -M ctrl -M shift -k v -m shift -m ctrl ;;
+      *) wtype -M ctrl -k v -m ctrl ;;
+    esac
+    ( sleep 0.5; if [ -n "$SAVED" ] && [ -s "$SAVED" ]; then wl-copy --type "$TYPE" < "$SAVED"; else wl-copy --clear; fi; rm -f "$R/clip.saved" ) >/dev/null 2>&1 &
+  else
+    wtype -- "$T"
+  fi
+else
+  niri msg -j focused-window 2>/dev/null | jq -r '.id // empty' > "$R/focus"
+  pw-record ${DICTATE_SOURCE:+--target "$DICTATE_SOURCE"} --rate 16000 --channels 1 --format s16 "$R/rec.wav" 9>&- &
+  echo $! > "$R/pid"
+  exec 9>&-   # release the toggle lock before anything long-running starts (children would hold it)
+  if [ -z "$(capwin)" ]; then
+    foot --app-id="$APP" --title=dictate --window-size-chars=90x8 -o colors-dark.background=000000 -o colors-dark.foreground=ffffff dictate-caption >/dev/null 2>&1 &
+  fi
+  for _ in $(seq 1 20); do [ -n "$(capwin)" ] && break; sleep 0.1; done
+  [ -s "$R/focus" ] && niri msg action focus-window --id "$(cat "$R/focus")"
+fi

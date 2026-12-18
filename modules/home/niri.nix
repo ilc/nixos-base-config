@@ -1,5 +1,5 @@
 # Niri window manager configuration
-{ config, pkgs, lib, ... }:
+{ config, pkgs, lib, hostname, ... }:
 
 {
   # Niri config file
@@ -101,6 +101,13 @@
         clip-to-geometry true
     }
 
+    // dictate's captions and meeting's notice (voice.nix): floating, centred, never take focus.
+    window-rule {
+        match app-id=r#"^dev\.ira\.(dictate|meeting)$"#
+        open-floating true
+        open-focused false
+    }
+
     // Startup
     spawn-at-startup "kanshi"
     // niri passes arguments as-is, so a "~" here would reach waybar unexpanded.
@@ -121,7 +128,12 @@
         // only (no vi keys); Alt where niri's defaults use Ctrl.
         Mod+Return { spawn "ghostty"; }
         Mod+T { spawn "sh" "-c" "~/.local/bin/waybar-toggle"; }
-        Mod+D { spawn "rofi" "-show" "run"; }
+        Mod+D { spawn "rofi" "-show" "run"; }${lib.optionalString (builtins.elem hostname [ "kraken" "slime" ]) ''
+
+        // Push-to-talk dictation (voice.nix): press, speak, press again; the text is typed, Enter is yours.
+        // repeat=false: a held key must not start dozens of recordings.
+        Mod+K repeat=false { spawn "dictate"; }
+        Mod+Shift+K repeat=false { spawn "dictate" "cancel"; }''}
         Mod+Shift+Q { close-window; }
         Mod+Shift+Z { spawn "swaylock" "--color" "000000"; }
         Super+Alt+L { spawn "swaylock"; }

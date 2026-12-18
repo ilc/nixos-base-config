@@ -1,0 +1,113 @@
+# voice-fix: apply ~/.config/voice/replace.tsv to text on stdin (whole words/phrases, case-insensitive); or, with
+# --prompt, print the initial prompt built from ~/.config/voice/vocab.txt.
+import os, re, sys
+cfg = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "voice")
+def lines(name):
+    try: return [l.rstrip("\n") for l in open(os.path.join(cfg, name)) if l.strip() and not l.lstrip().startswith("#")]
+    except FileNotFoundError: return []
+if sys.argv[1:] == ["--prompt"]:
+    words = [w.strip() for w in lines("vocab.txt")]
+    print(("Glossary: " + ", ".join(words) + ".") if words else "")
+    sys.exit(0)
+text = sys.stdin.buffer.read().decode("utf-8", "replace")
+ORIG = text
+try:
+
+    # --- spoken numbers -> digits, only in two safe shapes (everything else stays as words) ---
+    UNITS = "zero one two three four five six seven eight nine".split()
+    TEENS = "ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+    TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+    DIGIT = r"(?:zero|one|two|three|four|five|six|seven|eight|nine)"
+    NUM99 = r"(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|" + DIGIT + r")"
+    def n99(w):
+        w = w.lower().replace("-", " ").split()
+        if len(w) == 2: return TENS.index(w[0]) * 10 + UNITS.index(w[1])
+        w = w[0]
+        if w in UNITS: return UNITS.index(w)
+        if w in TEENS: return 10 + TEENS.index(w)
+        return TENS.index(w) * 10
+    # 0. cloud instance types (before the generic number rules, which would turn "M five" into M5).
+    #    Components may come out as digits or words: "m five two XL", "M5 2XL", "D four s v five", "n2 standard 8".
+    # 3-digit counts inside instance names: "one twenty-eight", "one hundred twenty-eight", "four sixteen" -> 128/416
+    NUM999 = DIGIT + r"\s+(?:hundred\s+(?:and\s+)?)?(?:" + NUM99 + r")"
+    NUMTOK = r"(?:\d+|" + NUM999 + r"|" + NUM99 + r")"
+    def num(t):
+        t = t.strip()
+        if t.isdigit(): return int(t)
+        w = re.match(r"(" + DIGIT + r")\s+(?:hundred\s+(?:and\s+)?)?(" + NUM99 + r")$", t, flags=re.IGNORECASE)
+        if w and n99(w.group(2)) >= 10: return UNITS.index(w.group(1).lower()) * 100 + n99(w.group(2))
+        return n99(t)
+    # AWS: <family letter(s)><gen digit><suffix letters> [N] XL|large|medium|metal  ->  m5.2xlarge
+    # Suffix letters AWS actually uses after the generation digit, and mishearings of them seen in practice.
+    # Only suffixes seen in real AWS family names (c5d, m5ad, c6gd, c6gn, m6id, c6in, m6idn, m5dn, x2iedn, x2iezn,
+    # m5zn, x1e, r7iz, r5b). Conservative on purpose; "-flex" families (m7i-flex) are not handled yet.
+    AWS_SUFFIX_OK = {"", "a", "d", "e", "g", "i", "n", "ad", "dn", "gd", "gn", "id", "in", "idn", "iedn", "iezn",
+                     "zn", "en", "a", "iz", "b"}
+    AWS_SUFFIX_HEARD = {"iad": "in", "inn": "in", "ian": "in"}
+    def aws(m):
+        suf = (m.group(3) or "").replace(" ", "").lower()
+        suf = AWS_SUFFIX_HEARD.get(suf, suf)
+        if suf not in AWS_SUFFIX_OK:
+            return m.group(0)      # not a real AWS family: leave it as heard rather than invent a name
+        fam = (m.group(1) + str(num(m.group(2))) + suf).lower()
+        size = m.group(5).lower().replace(" ", "")
+        size = {"xl": "xlarge", "xlarge": "xlarge", "extralarge": "xlarge"}.get(size, size)
+        return fam + "." + ((str(num(m.group(4))) if m.group(4) else "") + size)
+    text = re.sub(r"\b([b-hj-zB-HJ-Z]{1,2})\s*(" + NUMTOK + r")\s*((?:[a-zA-Z]\s?){0,3}?)\s*(?:(" + NUMTOK + r")\s*)?(XL|x\s?large|extra\s?large|large|medium|metal)\b",
+                  aws, text, flags=re.IGNORECASE)
+    # Azure: <family><vCPUs><suffix letters> v<generation>  ->  Standard_D4s_v5 ("Standard" is never said)
+    def azure(m):
+        return "Standard_" + m.group(1).upper() + str(num(m.group(2))) + (m.group(3) or "").replace(" ", "").lower() + "_v" + str(num(m.group(4)))
+    text = re.sub(r"\b(?:standard\s+)?([A-Z]{1,2})\s*(" + NUMTOK + r")\s*((?:[a-zA-Z]\s?){0,4}?)\s*\b[vV]\s*(" + NUMTOK + r")\b",
+                  azure, text)
+    text = re.sub(r"\b([Aa])n (Standard_)", r"\1 \2", text)   # "an Standard_..." -> "a Standard_..."
+    # GCP: <family letter><gen digit>[suffix] <type word> <size>  ->  n2-standard-8
+    def gcp(m):
+        return (m.group(1) + str(num(m.group(2))) + (m.group(3) or "")).lower() + "-" + m.group(4).lower() + "-" + str(num(m.group(5)))
+    text = re.sub(r"\b([a-zA-Z])\s*(" + NUMTOK + r")([a-zA-Z]?)\s+(standard|highmem|highcpu|highgpu|megamem|ultramem|medium|small|micro)\s+(" + NUMTOK + r")\b",
+                  gcp, text, flags=re.IGNORECASE)
+    # 1. identifiers: S zero -> S0, S one A -> S1A, G six -> G6 (a lone capital letter, not I/A, then spoken digits)
+    def ident(m):
+        return m.group(1) + "".join(str(UNITS.index(d.lower())) for d in m.group(2).split()) + (m.group(3) or "")
+    text = re.sub(r"\b([B-HJ-Z])\s+(" + DIGIT + r"(?:\s+" + DIGIT + r")*)(?:\s+([A-Z])\b)?(?![\w-])", ident, text)
+    # 2. numbers after a cue word: job thirty-nine eighty-two -> job 3982; pound/hash fifty-one sixty-seven -> #5167
+    def cued(m):
+        groups = re.findall(NUM99, m.group(2), flags=re.IGNORECASE)
+        digits = "".join(("%02d" % n99(g)) if i else str(n99(g)) for i, g in enumerate(groups))
+        cue = m.group(1)
+        return ("#" + digits) if cue.lower() in ("pound", "hash") else (cue + " " + digits)
+    # 3. versions said with point/dot: twenty-six point twelve -> 26.12 (a spoken number on BOTH sides)
+    text = re.sub(r"\b(" + NUM99 + r")\s+(?:point|dot)\s+(" + NUM99 + r")\b",
+                  lambda m: "%d.%d" % (n99(m.group(1)), n99(m.group(2))), text, flags=re.IGNORECASE)
+    CUES = r"(job|jobs|issue|issues|ticket|mark|PR|number|pound|hash|release)"
+    NUMS = r"(" + NUM99 + r"(?:\s+" + NUM99 + r")*)"
+    text = re.sub(r"\b" + CUES + r"\s+" + NUMS + r"\b", cued, text, flags=re.IGNORECASE)
+    # 4. bare four-digit numbers said as two pairs, both 10-99: "fifty one twenty-five" -> 5125, "thirty-nine eighty-two"
+    #    -> 3982. A single pair ("fifty one") or a digit pair ("five one") stays as words.
+    PAIR = r"(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)"
+    text = re.sub(r"\b(" + PAIR + r")\s+(" + PAIR + r")\b", lambda m: "%d%02d" % (n99(m.group(1)), n99(m.group(2))), text, flags=re.IGNORECASE)
+    # ranges keep the cue: "jobs 188 through one ninety" -> "jobs 188 through 190"
+    def spoken_digits(words):
+        groups = re.findall(NUM99, words, flags=re.IGNORECASE)
+        return "".join(("%02d" % n99(g)) if i else str(n99(g)) for i, g in enumerate(groups))
+    RANGE = re.compile(r"(\b" + CUES + r"\s+#?\d+(?:\s*,\s*#?\d+)*\s+(?:through|to|and|or)\s+)" + NUMS + r"\b", re.IGNORECASE)
+    for _ in range(3):
+        text = RANGE.sub(lambda m: m.group(1) + spoken_digits(m.group(3)), text)
+    for l in lines("replace.tsv"):
+        if "\t" not in l: continue
+        parts = l.split("\t")
+        heard, meant = parts[0].strip(), parts[1].strip()
+        pat = re.compile(r"(?<!\w)" + re.escape(heard) + r"(?!\w)", re.IGNORECASE)
+        cues = [c.strip() for c in parts[2].split(",") if c.strip()] if len(parts) > 2 else []
+        if not cues:
+            text = pat.sub(meant, text)
+            continue
+        # A leaning fix: only inside sentences that also contain one of its context words.
+        cue = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(c) for c in cues) + r")(?!\w)", re.IGNORECASE)
+        text = "".join(pat.sub(meant, sent) if cue.search(sent) else sent
+                       for sent in re.split(r"(?<=[.!?])(\s+)", text))
+    sys.stdout.write(text)
+
+except Exception as e:
+    sys.stderr.write("voice-fix: %s; passing text through unchanged\n" % e)
+    sys.stdout.write(ORIG)
