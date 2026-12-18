@@ -79,6 +79,13 @@ try:
     # 3. versions said with point/dot: twenty-six point twelve -> 26.12 (a spoken number on BOTH sides)
     text = re.sub(r"\b(" + NUM99 + r")\s+(?:point|dot)\s+(" + NUM99 + r")\b",
                   lambda m: "%d.%d" % (n99(m.group(1)), n99(m.group(2))), text, flags=re.IGNORECASE)
+    # 2a. "oh" for zero inside a four-digit number: "twenty one oh five" -> 2105, "nineteen oh five" -> 1905,
+    #     also when the first pair already came out as digits ("21 oh five"). Bare or after a cue word.
+    PAIR10 = r"(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|[1-9]\d)"
+    text = re.sub(r"\b(" + PAIR10 + r")\s+(?:oh|zero)\s+(" + DIGIT + r"|\d)\b",
+                  lambda m: "%s0%s" % (m.group(1) if m.group(1).isdigit() else n99(m.group(1)),
+                                       m.group(2) if m.group(2).isdigit() else UNITS.index(m.group(2).lower())),
+                  text, flags=re.IGNORECASE)
     CUES = r"(job|jobs|issue|issues|ticket|mark|PR|number|pound|hash|release)"
     NUMS = r"(" + NUM99 + r"(?:\s+" + NUM99 + r")*)"
     text = re.sub(r"\b" + CUES + r"\s+" + NUMS + r"\b", cued, text, flags=re.IGNORECASE)
