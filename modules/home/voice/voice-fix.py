@@ -6,7 +6,8 @@ def lines(name):
     try: return [l.rstrip("\n") for l in open(os.path.join(cfg, name)) if l.strip() and not l.lstrip().startswith("#")]
     except FileNotFoundError: return []
 if sys.argv[1:] == ["--prompt"]:
-    words = [w.strip() for w in lines("vocab.txt")]
+    # vocab.txt is shared (synced); vocab-work.txt is work-only and stays on the machine it was written on
+    words = [w.strip() for w in lines("vocab.txt") + lines("vocab-work.txt")]
     print(("Glossary: " + ", ".join(words) + ".") if words else "")
     sys.exit(0)
 text = sys.stdin.buffer.read().decode("utf-8", "replace")
@@ -119,19 +120,38 @@ try:
                   lambda m: str(n99(m.group(1)) * 1000 + (n99(m.group(2)) if m.group(2) else 0)), text, flags=re.IGNORECASE)
     text = re.sub(r"\b(" + NUM99 + r")\s+hundred(?:\s+(?:and\s+)?(" + NUM99 + r"))?\b",
                   lambda m: str(n99(m.group(1)) * 100 + (n99(m.group(2)) if m.group(2) else 0)), text, flags=re.IGNORECASE)
+    # three digits said as digit + pair: "one fifty" -> 150, "four twenty-five" -> 425 (the pair must be 10..99)
+    text = re.sub(r"\b(" + DIGIT + r")\s+(" + PAIR + r")\b", lambda m: str(UNITS.index(m.group(1).lower()) * 100 + n99(m.group(2))), text, flags=re.IGNORECASE)
     text = re.sub(r"\b(" + PAIR + r")\b", lambda m: str(n99(m.group(1))), text, flags=re.IGNORECASE)
-    for l in lines("replace.tsv"):
+    # replace-work.tsv: work-only fixes (employer terms), kept on this machine like vocab-work.txt, never synced
+    for l in lines("replace.tsv") + lines("replace-work.tsv"):
         if "\t" not in l: continue
         parts = l.split("\t")
         heard, meant = parts[0].strip(), parts[1].strip()
-        pat = re.compile(r"(?<!\w)" + re.escape(heard) + r"(?!\w)", re.IGNORECASE)
+        # "=heard" matches only that exact case ("=Nics" leaves a correct "NICs" alone)
+        flags = re.IGNORECASE
+        if heard.startswith("="): heard, flags = heard[1:], 0
+        pat = re.compile(r"(?<!\w)" + re.escape(heard) + r"(?!\w)", flags)
+        # keep a capital the speaker had when the fix starts with the same word ("Ask turn" -> "Ask tern", not "ask tern");
+        # a fix that changes the first word ("Nyx" -> "nix") uses its own spelling
+        # a fix written "^word" keeps the speaker's capital on its first word too ("Turn, owl" -> "Tern, owl");
+        # identifiers (shurectl, claude-code-nix) don't use it and stay lowercase
+        keepcap = meant.startswith("^")
+        meant = meant.lstrip("^")
+        def sub_meant(m, meant=meant, heard=heard, keepcap=keepcap):
+            got = m.group(0)
+            if keepcap and got[:1].isupper():
+                return meant[:1].upper() + meant[1:]
+            if got[:1].isupper() and meant[:1].islower() and meant.split()[0].lower() == heard.split()[0].lower() and len(heard.split()) > 1:
+                return meant[:1].upper() + meant[1:]
+            return meant
         cues = [c.strip() for c in parts[2].split(",") if c.strip()] if len(parts) > 2 else []
         if not cues:
-            text = pat.sub(meant, text)
+            text = pat.sub(sub_meant, text)
             continue
         # A leaning fix: only inside sentences that also contain one of its context words.
         cue = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(c) for c in cues) + r")(?!\w)", re.IGNORECASE)
-        text = "".join(pat.sub(meant, sent) if cue.search(sent) else sent
+        text = "".join(pat.sub(sub_meant, sent) if cue.search(sent) else sent
                        for sent in re.split(r"(?<=[.!?])(\s+)", text))
     sys.stdout.write(text)
 
