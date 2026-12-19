@@ -1,0 +1,142 @@
+Per-token confidence for Cohere Transcribe 2 (cohere_v2): keep p of the chosen token (and the runner-up, printed with
+TRANSCRIBE_DEBUG_TOPK=1) from the logits the decoder already reads back; fill the session token rows so
+transcribe_get_token() returns text + p. The greedy choice is unchanged: 564/564 transcripts byte-identical (kraken 12-18).
+
+diff -ru a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -32,6 +32,7 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <fstream>
+ #include <functional>
+@@ -816,10 +817,45 @@
+ 
+ struct StreamOut {
+     std::vector<int32_t> generated;  // without eos
++    std::vector<float>   gen_p;      // softmax p of each generated token
++    std::vector<int32_t> gen_ru;     // runner-up (best non-chosen) id
++    std::vector<float>   gen_ru_p;   // runner-up p
+     bool                 eos       = false;
+     bool                 truncated = false;
+ };
+ 
++// Softmax confidence of `chosen` in one logits row (numerically stable), and
++// the best other token. Read-only: the greedy choice is the graph's argmax.
++void token_confidence(const float * lg, int V, int32_t chosen, float & p, int32_t & ru, float & ru_p) {
++    float mx = lg[0];
++    for (int i = 1; i < V; ++i) {
++        mx = std::max(mx, lg[i]);
++    }
++    double sum = 0.0;
++    int    best = -1;
++    for (int i = 0; i < V; ++i) {
++        sum += std::exp(static_cast<double>(lg[i] - mx));
++        if (i != chosen && (best < 0 || lg[i] > lg[best])) {
++            best = i;
++        }
++    }
++    p    = chosen >= 0 && chosen < V ? static_cast<float>(std::exp(static_cast<double>(lg[chosen] - mx)) / sum) : 0.0f;
++    ru   = best;
++    ru_p = best >= 0 ? static_cast<float>(std::exp(static_cast<double>(lg[best] - mx)) / sum) : 0.0f;
++}
++
++// Appends the confidence of generated token `chosen` from logits column `col`.
++void push_confidence(StreamOut & o, const DecodeGraph & dg, int V, int col, int32_t chosen) {
++    std::vector<float> lg(static_cast<size_t>(V));
++    ggml_backend_tensor_get(dg.logits, lg.data(), static_cast<size_t>(col) * V * sizeof(float), lg.size() * sizeof(float));
++    float   p, rp;
++    int32_t ru;
++    token_confidence(lg.data(), V, chosen, p, ru, rp);
++    o.gen_p.push_back(p);
++    o.gen_ru.push_back(ru);
++    o.gen_ru_p.push_back(rp);
++}
++
+ struct DecodeRequest {
+     const std::vector<int32_t> * prompt    = nullptr;
+     int                          cap       = 0;
+@@ -933,6 +969,9 @@
+         for (int b = 0; b < B; ++b) {
+             next[b]           = am[static_cast<size_t>(b) * P + (P - 1)];
+             streams[b].n_past = P;
++            if (next[b] != eos) {
++                push_confidence(outs[b], dg, hp.vocab_size, b * P + (P - 1), next[b]);
++            }
+         }
+     }
+ 
+@@ -1058,6 +1097,7 @@
+                 continue;
+             }
+             outs[b].generated.push_back(am[i]);
++            push_confidence(outs[b], dg, hp.vocab_size, i, am[i]);
+             if (cur_len >= req.cap) {
+                 outs[b].truncated = true;
+                 continue;
+@@ -1106,8 +1146,29 @@
+     std::string              align_error;
+     int                      n_mel_valid = 0;
+     bool                     truncated   = false;
++    std::vector<int32_t>     tok_ids;
++    std::vector<float>       tok_p;
++    std::vector<int32_t>     tok_ru;
++    std::vector<float>       tok_ru_p;
+ };
+ 
++// Copies a stream's per-token confidence into its piece (and, with
++// TRANSCRIBE_DEBUG_TOPK=1, prints token / p / runner-up / runner-up p).
++void take_confidence(CohereV2Model * m, const StreamOut & o, PieceResult & pr) {
++    pr.tok_ids  = o.generated;
++    pr.tok_p    = o.gen_p;
++    pr.tok_ru   = o.gen_ru;
++    pr.tok_ru_p = o.gen_ru_p;
++    static const bool dbg = std::getenv("TRANSCRIBE_DEBUG_TOPK") != nullptr;
++    if (dbg) {
++        for (size_t i = 0; i < pr.tok_ids.size() && i < pr.tok_p.size(); ++i) {
++            const int32_t ru = pr.tok_ru[i];
++            std::fprintf(stderr, "%s\t%.4f\t%s\t%.4f\n", m->text.tokens_to_string(&pr.tok_ids[i], 1).c_str(),
++                         pr.tok_p[i], m->text.tokens_to_string(&ru, 1).c_str(), pr.tok_ru_p[i]);
++        }
++    }
++}
++
+ void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr) {
+     const HParams &      hp = m->hparams;
+     std::vector<CtcWord> words;
+@@ -1166,6 +1227,16 @@
+     out.words.clear();
+     out.tokens.clear();
+ 
++    // Token rows (id, text, p); timestamps stay 0. Not tied to words.
++    for (const auto & p : pieces) {
++        for (size_t i = 0; i < p.tok_ids.size() && i < p.tok_p.size(); ++i) {
++            transcribe_session::TokenEntry te{};
++            te.id   = p.tok_ids[i];
++            te.text = m->text.tokens_to_string(&p.tok_ids[i], 1);
++            te.p    = p.tok_p[i];
++            out.tokens.push_back(std::move(te));
++        }
++    }
+     const int64_t ms_per_frame = static_cast<int64_t>(hp.fe_hop_length) * 1000 / hp.fe_sample_rate;
+     if (rc.ts_kind == TRANSCRIBE_TIMESTAMPS_NONE) {
+         if (!full.empty()) {
+@@ -1303,6 +1374,7 @@
+         if (!outs.empty()) {
+             pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+             pr.truncated = outs[0].truncated;
++            take_confidence(m, outs[0], pr);
+         }
+         if (st == TRANSCRIBE_OK && rc.want_words()) {
+             align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
+@@ -1485,6 +1557,7 @@
+             pr.n_mel_valid = encs[b].n_mel_valid;
+             pr.text        = m->text.decode(outs[i].generated.data(), outs[i].generated.size());
+             pr.truncated   = outs[i].truncated;
++            take_confidence(m, outs[i], pr);
+             if (st == TRANSCRIBE_OK && rc.want_words()) {
+                 align_piece(m, rc, encs[b], false, pr);
+             }

@@ -93,7 +93,8 @@ int main(int argc, char ** argv) {
         std::string head; char ch;
         while (head.size() < 16384 && recv(c, &ch, 1, 0) == 1) { head += ch; if (head.size() >= 4 && head.compare(head.size() - 4, 4, "\r\n\r\n") == 0) break; }
         if (head.rfind("GET / ", 0) == 0) { reply(c, 200, "ok"); close(c); continue; }
-        if (head.rfind("POST /inference ", 0) != 0) { reply(c, 404, "POST /inference with a WAV body, or GET /"); close(c); continue; }
+        const bool conf = head.rfind("POST /inference?conf=1 ", 0) == 0;   // also return per-token confidence
+        if (!conf && head.rfind("POST /inference ", 0) != 0) { reply(c, 404, "POST /inference with a WAV body, or GET /"); close(c); continue; }
         size_t len = 0; { std::string lower = head; for (auto & x : lower) x = (char) tolower((unsigned char) x);
             size_t k = lower.find("content-length:"); if (k != std::string::npos) len = strtoull(lower.c_str() + k + 15, nullptr, 10); }
         if (len == 0) { reply(c, 400, "need Content-Length"); close(c); continue; }
@@ -110,6 +111,16 @@ int main(int argc, char ** argv) {
         st = transcribe_run(ctx, pcm.data(), (int) pcm.size(), &rp);
         if (st != TRANSCRIBE_OK) { reply(c, 500, std::string("transcription failed: ") + transcribe_status_string(st)); close(c); continue; }
         const char * t = transcribe_full_text(ctx);
-        reply(c, 200, t ? t : ""); close(c);
+        std::string out = t ? t : "";
+        if (conf) {   // text, then a line with a record separator, then one "token<TAB>p" line per token (p: confidence hint)
+            out += "\n\x1e\n";
+            int n = transcribe_n_tokens(ctx);
+            for (int i = 0; i < n; i++) {
+                struct transcribe_token tk; transcribe_token_init(&tk);
+                if (transcribe_get_token(ctx, i, &tk) == TRANSCRIBE_OK && tk.text) {
+                    char pb[32]; snprintf(pb, sizeof pb, "\t%.3f\n", tk.p); out += tk.text; out += pb; }
+            }
+        }
+        reply(c, 200, out); close(c);
     }
 }

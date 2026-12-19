@@ -45,7 +45,13 @@ if [ -f "$R/pid" ] && kill -0 "$(cat "$R/pid")" 2>/dev/null; then
       echo "dictate: only silence after trimming; nothing typed" | tee "$R/last.txt" >&2
       rm -f "$R/rec.wav" "$R/snap.wav" "$R/trim.wav"; exit 0
     fi
-    if OUT=$(curl -sf --max-time 30 --data-binary @"$R/trim.wav" http://127.0.0.1:8180/inference) && [ -n "${OUT// }" ]; then
+    # ?conf=1: the server also returns per-token confidence; voice-conf keeps the text to type and logs it with shaky
+    # words marked word[p] in $R/conf.log (see: voice-conf --show). An old server answers the plain request below.
+    if CONF=$(curl -sf --max-time 30 --data-binary @"$R/trim.wav" 'http://127.0.0.1:8180/inference?conf=1') &&
+       OUT=$(printf '%s' "$CONF" | voice-conf --text) && [ -n "${OUT// }" ]; then
+      printf '%s' "$CONF" | voice-conf --annotate "$R/conf.log" 2>/dev/null || true
+      USED=cohere
+    elif OUT=$(curl -sf --max-time 30 --data-binary @"$R/trim.wav" http://127.0.0.1:8180/inference) && [ -n "${OUT// }" ]; then
       USED=cohere
     elif transcribe-cli --backend vulkan -q --timestamps none -m "$CM" -l en --style clean -o "$R/cohere.txt" "$R/trim.wav" >/dev/null 2>"$R/cohere.log"; then
       OUT=$(tr '\n' ' ' < "$R/cohere.txt"); rm -f "$R/cohere.txt"; USED=cohere-cli
@@ -62,9 +68,14 @@ if [ -f "$R/pid" ] && kill -0 "$(cat "$R/pid")" 2>/dev/null; then
   printf '%s %s: %s\n' "$(date +%T)" "$USED" "$(printf '%s' "$OUT" | tr '\n' ' ')" >> "$R/raw.log"   # before fixes
   T=$(printf '%s' "$OUT" | tr '\n' ' ' | voice-fix | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
   [ -n "$T" ] || T=$(printf '%s' "$OUT" | tr '\n' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')   # fix step returned nothing: type the raw text
+  # DICTATE_MARKS=1: also TYPE low-confidence words marked word[0.56] (off by default: the marks belong in the caption
+  # window). Marked after the dictionary, only on words it left unchanged.
+  if [ "${DICTATE_MARKS:-0}" = 1 ] && [ -n "${CONF:-}" ] && [ "$USED" = cohere ]; then
+    M=$(printf '%s' "$CONF" | voice-conf --apply "$T" 2>/dev/null) && [ -n "$M" ] && T=$M
+  fi
   # Retention (Ira 12-17): no audio is ever kept; $R is in /run (gone at logout or reboot) and its logs keep only
   # the last 10 lines: enough to catch a mishearing and fix the dictionary, no more
-  for f in raw.log trim.log cap-trim.log cap-empty.log; do
+  for f in raw.log trim.log cap-trim.log cap-empty.log conf.log; do
     [ -f "$R/$f" ] && tail -n 10 "$R/$f" > "$R/$f.new" && mv "$R/$f.new" "$R/$f"
   done
   rm -f "$R/rec.wav" "$R/snap.wav" "$R/trim.wav"

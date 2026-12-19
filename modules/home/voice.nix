@@ -5,6 +5,7 @@
 #   meeting         meeting start|stop|retry|find|list: two-track meeting transcripts; the audio is always deleted
 #   voice-fix       the fixes applied to all of the above (numbers, instance types, versions, then the dictionary)
 #   vfix / vtest / vsync   add a fix, run the fix tests, sync the dictionary between machines
+#   voice-conf      voice-conf --show: recent dictations with the words Cohere was unsure of marked word[0.56]
 #   mic-reset       after a call: the Shure MV6 back to the dictation settings (browsers' auto-gain moves them)
 # Engines (user services, 127.0.0.1 only):
 #   cohere-server    :8180  Cohere Transcribe 2 (2B, clean style) via transcribe.cpp, used first for dictation and captions
@@ -45,10 +46,13 @@ let
   voice-fix = pkgs.writeShellScriptBin "voice-fix" ''
     exec ${pkgs.python3}/bin/python3 -I ${./voice/voice-fix.py} "$@"
   '';
+  voice-conf = pkgs.writeShellScriptBin "voice-conf" ''
+    exec ${pkgs.python3}/bin/python3 -I ${./voice/voice-conf.py} "$@"
+  '';
   voice-trim = pkgs.writeShellScriptBin "voice-trim" ''
     exec ${pkgs.python3}/bin/python3 -I ${./voice/voice-trim.py} "$@"
   '';
-  base = [ pkgs.coreutils pkgs.curl pkgs.jq pkgs.python3 voice-fix voice-trim transcribe-cpp ];
+  base = [ pkgs.coreutils pkgs.curl pkgs.jq pkgs.python3 voice-fix voice-trim voice-conf transcribe-cpp ];
   dictate-caption = script "dictate-caption" (base ++ [ pkgs.ncurses ]);
   dictate = script "dictate" (base ++ [ pkgs.pipewire pkgs.wtype pkgs.util-linux pkgs.foot dictate-caption ]);
   transcribe = script "transcribe" [ pkgs.coreutils whisper voice-fix ];
@@ -64,7 +68,7 @@ let
   };
 in
 lib.mkIf enabled {
-  home.packages = [ dictate dictate-caption transcribe meeting voice-fix voice-trim vfix vtest vsync mic-reset
+  home.packages = [ dictate dictate-caption transcribe meeting voice-fix voice-trim voice-conf vfix vtest vsync mic-reset
                     whisper parakeet-server transcribe-cli transcribe-server shurectl ];
 
   # Outside code (transcribe.cpp, pinned + reviewed): sandboxed per the house rule. A user manager cannot enforce

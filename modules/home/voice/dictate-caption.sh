@@ -25,10 +25,14 @@ while [ -f "$R/pid" ]; do
     # cohere-server (8180, ~0.2 s) reads the live recording directly; if it is down, one transcribe.cpp run per refresh (~0.9 s).
     if [ "${DICTATE_ENGINE:-cohere}" = cohere ] && ! voice-trim "$R/rec.wav" "$R/cap-trim.wav" 2>>"$R/cap-trim.log"; then
       T="[cohere] … (no speech yet)"      # only quiet audio so far: nothing for any model to guess at
-    elif [ "${DICTATE_ENGINE:-cohere}" = cohere ] && OUT=$(curl -sf --max-time 5 --data-binary @"$R/cap-trim.wav" http://127.0.0.1:8180/inference); then
+    elif [ "${DICTATE_ENGINE:-cohere}" = cohere ] && CONF=$(curl -sf --max-time 5 --data-binary @"$R/cap-trim.wav" 'http://127.0.0.1:8180/inference?conf=1') &&
+         OUT=$(printf '%s' "$CONF" | voice-conf --text); then
       # the server answered: show only what cohere heard. Empty = no speech yet (cohere does not guess at silence;
-      # parakeet does, so it is NOT used as a stand-in here).
-      if [ -n "$(printf '%s' "$OUT" | tr -d '[:space:]')" ]; then T="[cohere] $(printf '%s' "$OUT" | tr '\n' ' ' | voice-fix)"
+      # parakeet does, so it is NOT used as a stand-in here). Words it is unsure of show in yellow with their
+      # confidence, word[0.56], so a mishearing is visible before it is typed; the typed text stays clean.
+      if [ -n "$(printf '%s' "$OUT" | tr -d '[:space:]')" ]; then
+        F=$(printf '%s' "$OUT" | tr '\n' ' ' | voice-fix)
+        T="[cohere] $(printf '%s' "$CONF" | VOICE_CONF_COLOR=1 voice-conf --apply "$F" 2>/dev/null || printf '%s' "$F")"
       else T="[cohere] … (no speech yet)"; fi
     elif [ "${DICTATE_ENGINE:-cohere}" = cohere ] && ! curl -sf --max-time 1 http://127.0.0.1:8180/ >/dev/null &&
        transcribe-cli --backend vulkan -q --timestamps none \

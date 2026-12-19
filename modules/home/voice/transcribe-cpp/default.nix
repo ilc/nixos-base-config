@@ -6,6 +6,8 @@
 stdenv.mkDerivation {
   pname = "transcribe-cpp";
   version = "0.6.0";
+  # per-token confidence (keeper 12-18, kraken-tested): transcripts unchanged, transcribe_get_token() gains p
+  patches = [ ./confidence.patch ];
   src = fetchFromGitHub {
     owner = "handy-computer";
     repo = "transcribe.cpp";
