@@ -86,11 +86,18 @@ lib.mkIf enabled {
         LockPersonality = true; RestrictRealtime = true; SystemCallArchitectures = "native";
       }; };
 
-  systemd.user.services.whisper-server = service "local whisper speech recognition (Vulkan, large-v3-turbo)"
-    "${models}/ggml-large-v3-turbo.bin"
-    "${whisper}/bin/whisper-server -m ${models}/ggml-large-v3-turbo.bin --host 127.0.0.1 --port 8178 -t 8 -l en --no-timestamps";
+  # Whisper and Parakeet servers: defined but NOT started at login. Cohere does the dictation, and if its server is
+  # down dictate runs transcribe-cli once instead, so these two only held ~3 GiB of GPU memory idle. Start one by hand
+  # (systemctl --user start parakeet-server) when wanted. transcribe and meeting use whisper-cli and need neither.
+  systemd.user.services.whisper-server = lib.recursiveUpdate
+    (service "local whisper speech recognition (Vulkan, large-v3-turbo)"
+      "${models}/ggml-large-v3-turbo.bin"
+      "${whisper}/bin/whisper-server -m ${models}/ggml-large-v3-turbo.bin --host 127.0.0.1 --port 8178 -t 8 -l en --no-timestamps")
+    { Install.WantedBy = lib.mkForce [ ]; };
 
-  systemd.user.services.parakeet-server = service "local Parakeet speech recognition (Vulkan, TDT 0.6B v3)"
-    "${models}/ggml-parakeet-tdt-0.6b-v3.bin"
-    "${parakeet-server}/bin/parakeet-server -m ${models}/ggml-parakeet-tdt-0.6b-v3.bin -p 8179 -t 4";
+  systemd.user.services.parakeet-server = lib.recursiveUpdate
+    (service "local Parakeet speech recognition (Vulkan, TDT 0.6B v3)"
+      "${models}/ggml-parakeet-tdt-0.6b-v3.bin"
+      "${parakeet-server}/bin/parakeet-server -m ${models}/ggml-parakeet-tdt-0.6b-v3.bin -p 8179 -t 4")
+    { Install.WantedBy = lib.mkForce [ ]; };
 }
