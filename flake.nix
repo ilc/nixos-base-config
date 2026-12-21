@@ -14,6 +14,10 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # OpenAI Codex CLI, from the same flake and rev the agent workspaces pin (so host and fleet run the same build).
+    # No nixpkgs follows, on purpose: the store path then matches the workspaces' exactly. Move it with them.
+    codex-cli-nix.url = "github:sadjow/codex-cli-nix/dbc8583e9c36485ce9ffed56653649f141db68d3";
+
     # llama.cpp source — pinned for Qwen3.6 hybrid architecture (SSM/Mamba)
     # support and MTP. Used by modules/system/llama-server.nix to build with
     # the embedded web UI disabled (so no npm fetch).
@@ -114,7 +118,8 @@
           ./modules/system
 
           # Overlays
-          { nixpkgs.overlays = [ dfuProgrammerOverlay natsServerOverlay inputs.claude-code-nix.overlays.default ]; }
+          { nixpkgs.overlays = [ dfuProgrammerOverlay natsServerOverlay inputs.claude-code-nix.overlays.default
+            (final: prev: { codex = inputs.codex-cli-nix.packages.${prev.stdenv.hostPlatform.system}.codex; }) ]; }
 
           # Home-manager integration
           home-manager.nixosModules.home-manager
