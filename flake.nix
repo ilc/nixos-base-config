@@ -4,6 +4,10 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
+    # Security-sensitive packages only (securityOverlay below): nixos-unstable-small moves within a day or two
+    # while nixos-unstable can wait a week on unrelated builds. Update it with nixpkgs, same day, every host.
+    nixpkgs-small.url = "github:NixOS/nixpkgs/nixos-unstable-small";
+
     home-manager = {
       url = "github:nix-community/home-manager/master";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -39,6 +43,15 @@
       system = "x86_64-linux";
 
       # Update dfu-programmer to 1.1.0 (nixpkgs has ancient 0.7.2 from 2014)
+      # The security-sensitive list (Ira 2026-12-21): browsers and the kernel come from nixos-unstable-small, which
+      # carries their security releases days before nixos-unstable and has them prebuilt. Everything else stays on
+      # nixos-unstable. Keep the list short: small's testing is thinner, and anything outside its set builds locally.
+      securityOverlay = final: prev:
+        let small = import inputs.nixpkgs-small { inherit (prev.stdenv.hostPlatform) system; config = prev.config; };
+        in {
+          inherit (small) ungoogled-chromium firefox firefox-bin firefox-bin-unwrapped linuxPackages_latest;
+        };
+
       # TODO: Submit PR to nixpkgs and remove this overlay
       dfuProgrammerOverlay = final: prev: {
         dfu-programmer = prev.stdenv.mkDerivation rec {
@@ -118,7 +131,7 @@
           ./modules/system
 
           # Overlays
-          { nixpkgs.overlays = [ dfuProgrammerOverlay natsServerOverlay inputs.claude-code-nix.overlays.default
+          { nixpkgs.overlays = [ dfuProgrammerOverlay natsServerOverlay securityOverlay inputs.claude-code-nix.overlays.default
             (final: prev: { codex = inputs.codex-cli-nix.packages.${prev.stdenv.hostPlatform.system}.codex; }) ]; }
 
           # Home-manager integration
