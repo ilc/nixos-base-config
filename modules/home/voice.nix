@@ -1,6 +1,8 @@
 # Local speech recognition on the GPU (Vulkan); nothing leaves the machine.
 #   dictate         Mod+K: push-to-talk with live captions; types the text, never presses Enter. Mod+Shift+K cancels.
-#                   Silence is trimmed first (voice-trim); no audio is kept; the logs in /run keep the last 10 lines.
+#                   Silence is trimmed first (voice-trim); the logs in /run keep the last 10 lines.
+#   voice-keep      what dictate keeps for testing models on your voice: the last 10 dictations (default), every one
+#                   (voice-keep on, capped), or nothing (voice-keep none). In /scratch/$USER/voice-bench, never backed up.
 #   transcribe      transcribe FILE...: <file>.txt + <file>.srt
 #   meeting         meeting start|stop|retry|find|list: two-track meeting transcripts; the audio is always deleted
 #   voice-fix       the fixes applied to all of the above (numbers, instance types, versions, then the dictionary)
@@ -52,7 +54,8 @@ let
   voice-trim = pkgs.writeShellScriptBin "voice-trim" ''
     exec ${pkgs.python3}/bin/python3 -I ${./voice/voice-trim.py} "$@"
   '';
-  base = [ pkgs.coreutils pkgs.curl pkgs.jq pkgs.python3 voice-fix voice-trim voice-conf transcribe-cpp ];
+  voice-keep = script "voice-keep" [ pkgs.coreutils pkgs.gnused ];
+  base = [ pkgs.coreutils pkgs.curl pkgs.jq pkgs.python3 voice-fix voice-trim voice-conf voice-keep transcribe-cpp ];
   dictate-caption = script "dictate-caption" (base ++ [ pkgs.ncurses ]);
   dictate = script "dictate" (base ++ [ pkgs.pipewire pkgs.wtype pkgs.util-linux pkgs.foot dictate-caption ]);
   transcribe = script "transcribe" [ pkgs.coreutils whisper voice-fix ];
@@ -68,7 +71,7 @@ let
   };
 in
 lib.mkIf enabled {
-  home.packages = [ dictate dictate-caption transcribe meeting voice-fix voice-trim voice-conf vfix vtest vsync mic-reset
+  home.packages = [ dictate dictate-caption transcribe meeting voice-fix voice-trim voice-conf voice-keep vfix vtest vsync mic-reset
                     whisper parakeet-server transcribe-cli transcribe-server shurectl ];
 
   # Outside code (transcribe.cpp, pinned + reviewed): sandboxed per the house rule. A user manager cannot enforce

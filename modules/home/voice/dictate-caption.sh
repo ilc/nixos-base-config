@@ -18,7 +18,8 @@ while [ -f "$R/pid" ] && ! live; do
   printf '\033[H\033[2J\033[1;33m◌ waiting for the mic…\033[0m  (Bluetooth link starting; wait for blue)\n'
   sleep 0.1
 done
-[ -f "$R/pid" ] && printf '\033[H\033[2J\033[1;34m● listening — speak\033[0m\n'
+case "$(voice-keep mode 2>/dev/null)" in keep) KEEPING="   [keeping: voice-keep on]" ;; *) KEEPING="" ;; esac
+[ -f "$R/pid" ] && printf '\033[H\033[2J\033[1;34m● listening — speak\033[0m%s\n' "$KEEPING"
 while [ -f "$R/pid" ]; do
   if [ -s "$R/rec.wav" ] && snap 2>/dev/null; then
     # DICTATE_ENGINE=cohere: captions from the same engine that types the final text (what you see is what you get).
@@ -48,7 +49,7 @@ while [ -f "$R/pid" ]; do
     else
       T="(whisper-server is not answering: systemctl --user status whisper-server)"
     fi
-    printf '\033[H\033[2J\033[1;34m● listening\033[0m  Mod+K = type it (you press Enter)   Mod+Shift+K = cancel\n\n%s\n' "$T" | fold -s -w "$(tput cols)"
+    printf '\033[H\033[2J\033[1;34m● listening\033[0m  Mod+K = type it (you press Enter)   Mod+Shift+K = cancel%s\n\n%s\n' "$KEEPING" "$T" | fold -s -w "$(tput cols)"
   fi
   sleep 0.5
 done

@@ -73,8 +73,15 @@ if [ -f "$R/pid" ] && kill -0 "$(cat "$R/pid")" 2>/dev/null; then
   if [ "${DICTATE_MARKS:-0}" = 1 ] && [ -n "${CONF:-}" ] && [ "$USED" = cohere ]; then
     M=$(printf '%s' "$CONF" | voice-conf --apply "$T" 2>/dev/null) && [ -n "$M" ] && T=$M
   fi
-  # Retention (Ira 12-17): no audio is ever kept; $R is in /run (gone at logout or reboot) and its logs keep only
-  # the last 10 lines: enough to catch a mishearing and fix the dictionary, no more
+  # What is kept (Ira 12-21, voice-keep): by default the last 10 dictations (audio and text) in /scratch, a small test
+  # set for speech models on his own voice; `voice-keep on` keeps every one (capped), `voice-keep none` keeps nothing.
+  # Local only, never backed up. Never in the way of typing: a failure here is ignored.
+  KW="$R/trim.wav"; [ -s "$KW" ] || KW="$R/rec.wav"
+  KC=""; [ -n "${CONF:-}" ] && printf '%s' "$CONF" > "$R/conf.reply" && KC="$R/conf.reply"
+  voice-keep capture "$KW" "$USED" "$OUT" "$T" "$KC" >/dev/null 2>&1 || true
+  rm -f "$R/conf.reply"
+  # $R is in /run (gone at logout or reboot) and its logs keep only the last 10 lines: enough to catch a mishearing
+  # and fix the dictionary, no more
   for f in raw.log trim.log cap-trim.log cap-empty.log conf.log; do
     [ -f "$R/$f" ] && tail -n 10 "$R/$f" > "$R/$f.new" && mv "$R/$f.new" "$R/$f"
   done

@@ -83,6 +83,8 @@ let
     "**/.local/share/containers"
     # Speech models for voice.nix: multi-GB and re-downloadable.
     "/home/ira/.local/share/whisper-models"
+    # voice-keep's recordings when there is no /scratch: his voice stays on the machine.
+    "/home/ira/.local/share/voice-bench"
     "**/node_modules"
     "**/__pycache__"
     "**/target"
