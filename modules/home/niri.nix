@@ -1,6 +1,28 @@
 # Niri window manager configuration
 { config, pkgs, lib, hostname, ... }:
 
+let
+  # Mod+Shift+P: dark until pressed again. The first press powers the
+  # monitors off and starts a loop that powers them off again every 2 s, so a
+  # stray key or pointer movement (boards left on the desk) lights them only
+  # for a moment. The next press stops the loop and powers them back on.
+  niri = "${pkgs.niri}/bin/niri";
+  dark-toggle = pkgs.writeShellScript "dark-toggle" ''
+    pidfile="''${XDG_RUNTIME_DIR:-/tmp}/dark-toggle.pid"
+    if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+      kill "$(cat "$pidfile")"
+      rm -f "$pidfile"
+      exec ${niri} msg action power-on-monitors
+    fi
+    (
+      while :; do
+        ${niri} msg action power-off-monitors >/dev/null 2>&1
+        sleep 2
+      done
+    ) &
+    echo $! > "$pidfile"
+  '';
+in
 {
   # Niri config file
   xdg.configFile."niri/config.kdl".text = ''
@@ -236,7 +258,7 @@
         // System
         Mod+Shift+E { quit; }
         Ctrl+Alt+Delete { quit; }
-        Mod+Shift+P { power-off-monitors; }
+        Mod+Shift+P { spawn "${dark-toggle}"; }
     }
   '';
 }
